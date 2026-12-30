@@ -1,6 +1,6 @@
 // @ts-check
 import * as core from '@actions/core';
-import got from 'got';
+import got, { HTTPError, RequestError } from 'got';
 
 async function main() {
   let nomadUrl = core.getInput('url', { required: false });
@@ -34,8 +34,7 @@ async function main() {
     }).json();
 
   } catch (err) {
-    core.debug("Error making Put to Nomad");
-    core.debug(err);
+    logRequestError(err, url);
     throw err;
   }
 
@@ -62,8 +61,32 @@ async function main() {
 
     return "done"
   } else {
-    throw Error(`Unable to retrieve token from Nomad at url ${url}.`);
+    throw Error(`Unable to retrieve token from Nomad at url ${url}. Response: ${JSON.stringify(data)}`);
   }
+}
+
+function logRequestError(err, url) {
+  if (err instanceof HTTPError) {
+    const { statusCode, statusMessage, headers } = err.response;
+    const body = err.response.body;
+    const bodyText = (typeof body === 'string' ? body : JSON.stringify(body)) || '';
+
+    core.startGroup('Nomad server error');
+    core.error(`Request to ${url} failed with status ${statusCode}${statusMessage ? ` (${statusMessage})` : ''}`);
+    if (bodyText.trim()) {
+      core.error(`Response body: ${bodyText.trim()}`);
+    }
+    core.error(`Response headers: ${JSON.stringify(headers)}`);
+    core.endGroup();
+    return;
+  }
+
+  if (err instanceof RequestError) {
+    core.error(`Request to ${url} failed: ${err.message}${err.code ? ` (code: ${err.code})` : ''}`);
+    return;
+  }
+
+  core.error(`Unexpected error during request to ${url}: ${err}`);
 }
 
 function httpClient() {
@@ -121,4 +144,6 @@ function parseHeadersInput(inputKey, inputOptions) {
     }, new Map());
 }
 
-main();
+main().catch(err => {
+  core.setFailed(err instanceof Error ? err.message : String(err));
+});
